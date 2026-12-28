@@ -9,6 +9,7 @@ Carte Home Assistant pour la borne RMS VE, avec l'intégration [ha-rms-ve](https
 - La voiture n'apparaît que lorsqu'elle est branchée, avec le câble relié à la borne.
 - Boutons Arrêt, Auto, Semi-auto, Manuel, Nuit, HC/HP et Limite SOC.
 - Réglage du courant de charge, du courant de nuit et du niveau à atteindre, cachés derrière un petit bouton.
+- Interrupteur « Limite SOC » avec le niveau à atteindre. S'il est désactivé, le calcul se fait jusqu'à 100 %.
 - Calcul de l'énergie à recharger, du temps restant, de l'heure de fin et du coût.
 - Tout se choisit dans l'éditeur visuel : boutons, infos, réglages, calcul, dessin et couleur de la voiture.
 

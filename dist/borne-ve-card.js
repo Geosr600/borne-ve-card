@@ -2,7 +2,7 @@
  * Borne VE Card : carte Home Assistant pour la borne RMS VE (intégration ve_router).
  * Aucune dépendance, licence MIT.
  */
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 
 const BUTTONS = {
   arret: { label: 'Arrêt', icon: 'mdi:stop-circle', mode: 'Arrêt', color: '#ef5350' },
@@ -147,6 +147,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-col
 .slide button { height: 38px; border-radius: 10px; background: rgba(127,127,127,.12); font-size: 20px; line-height: 1; color: var(--primary-text-color); }
 .slide input { width: 100%; margin: 0; height: 38px; accent-color: var(--primary-color); touch-action: pan-y; }
 .row .note { grid-column: 1 / -1; font-size: 12px; color: var(--secondary-text-color); }
+.limit { display: flex; width: 100%; align-items: center; justify-content: space-between; min-height: 40px; margin-bottom: 6px; font-size: 13.5px; color: var(--primary-text-color); }
+.limit i { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px; background: rgba(127,127,127,.35); transition: background .2s; }
+.limit i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.limit.on i { background: #26a69a; }
+.limit.on i::after { transform: translateX(18px); }
+.limit.wait, .limit:disabled { opacity: .5; }
 .est { font-size: 12.5px; color: var(--secondary-text-color); margin-top: 8px; }
 .error { margin-top: 10px; font-size: 13px; color: var(--error-color, #ef5350); }
 .error:empty, .est:empty, .note:empty { display: none; }
@@ -372,9 +378,12 @@ class BorneVeCard extends HTMLElement {
     return null;
   }
 
+  _socLimitOff() { return this._raw(this._ids.soc_limit) === 'off'; }
+
   _estimate(d) {
     const cap = this._value(this._config.capacity);
-    const target = this._drafts.target?.value ?? this._num(this._ids.target) ?? 100;
+    // Sans la limite SOC, la borne ne s'arrête pas au niveau réglé : la voiture charge jusqu'à 100 %.
+    const target = this._socLimitOff() ? 100 : this._drafts.target?.value ?? this._num(this._ids.target) ?? 100;
     if (d.soc === null) return { note: 'Le niveau de batterie de la voiture est inconnu.' };
     if (!cap) {
       return {
@@ -474,8 +483,11 @@ class BorneVeCard extends HTMLElement {
 
     const below = buttons.includes('"buttons many"');
     const rows = this._controlRows(d).map((k) => this._slider(k, CONTROLS[k])).join('');
+    const limit = this._ids.soc_limit && !list(c.buttons).includes('soc')
+      ? '<button class="limit" data-btn="soc"><span>Limite SOC</span><i></i></button>'
+      : '';
     const settings = (rows ? `<div class="block">${rows}</div>` : '')
-      + (target ? `<div class="block">${this._slider('target', 'Charger jusqu’à')}</div>` : '');
+      + (target ? `<div class="block">${limit}${this._slider('target', 'Charger jusqu’à')}</div>` : '');
     const more = settings && c.controls_hidden;
 
     let scene = buttons;
@@ -617,7 +629,12 @@ class BorneVeCard extends HTMLElement {
 
     const val = row.querySelector('.val');
     if (value === null) { val.textContent = '–'; return; }
-    if (key === 'target') { val.textContent = `${fmt(value, 0)} %`; return; }
+    if (key === 'target') {
+      val.textContent = `${fmt(value, 0)} %`;
+      const hint = row.querySelector('.note');
+      if (hint) hint.textContent = this._socLimitOff() ? 'Limite SOC désactivée : la voiture charge jusqu’à 100 %.' : '';
+      return;
+    }
     const a = `${fmt(value, 0)} A`;
     const kw = `${fmt((value * d.volts) / 1000)} kW`;
     const [main, second] = this._config.control_unit === 'kW' ? [kw, a] : [a, kw];
