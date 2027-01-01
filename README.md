@@ -44,8 +44,8 @@ price: sensor.prix_actuel                    # prix en cours : nombre ou entité
 | `power_entity` | puissance mesurée | estimation de la borne |
 
 - Le bouton Nuit n'apparaît que si `night_entity` est renseigné. La carte change seulement cette entité : c'est une automatisation qui doit lancer la charge.
-- Les heures creuses viennent de la borne (action HC/HP) : rien à régler dans la carte. Pour un coût juste, `price` doit être un capteur qui suit le tarif en cours.
-- Quand une charge HC est demandée mais pas commencée, l'heure de fin et le coût ne sont pas affichés.
+- Les heures creuses viennent de la borne (action HC/HP) : rien à régler dans la carte. L'heure de départ et l'heure de fin d'une charge demandée s'affichent avec l'intégration 0.19.0 ou plus récente. Pour un coût juste, `price` doit être un capteur qui suit le tarif en cours.
+- Quand une charge HC est demandée mais pas commencée, le coût n'est pas affiché : le prix des heures creuses n'est pas encore connu.
 - Depuis la 0.3.0, `price_night`, `night_start` et `night_end` ne servent plus. Une configuration qui les contient encore fonctionne.
 - Sans `capacity`, le calcul de recharge n'est pas possible.
 - La durée est une estimation. Elle n'est pas donnée quand seul le soleil règle la charge.

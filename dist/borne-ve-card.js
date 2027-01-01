@@ -2,7 +2,7 @@
  * Borne VE Card : carte Home Assistant pour la borne RMS VE (intégration ve_router).
  * Aucune dépendance, licence MIT.
  */
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 const BUTTONS = {
   arret: { label: 'Arrêt', icon: 'mdi:stop-circle', mode: 'Arrêt', color: '#ef5350' },
@@ -73,6 +73,7 @@ const ENTITY_KEYS = {
   max_nuit: ['number', 'I_max1'],
   target: ['number', 'target_soc'],
   hc: ['switch', 'gpio5_hchp'],
+  hc_plages: ['sensor', 'hc_periods'],
   secondary: ['switch', 'gpio14_secondary_current'],
   soc_limit: ['switch', 'soc_limit_enabled'],
   soc_ref: ['text', 'vehicle_soc_entity'],
@@ -100,6 +101,12 @@ const fmtDuration = (h) => {
 };
 // Réglages des anciennes versions, ignorés par la carte et retirés par l'éditeur.
 const OLD_KEYS = ['night_start', 'night_end', 'price_night'];
+const minutes = (t) => {
+  const [h, m] = String(t || '').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+// Minutes de « a » jusqu'à « b », en passant minuit si besoin.
+const until = (a, b) => (b - a + 1440) % 1440;
 const list = (v) => (Array.isArray(v) ? v : []);
 
 const STYLE = `
@@ -367,6 +374,23 @@ class BorneVeCard extends HTMLElement {
     return null;
   }
 
+  // Plage HC en cours, sinon la prochaine, d'après l'action HC/HP de la borne.
+  // null si l'intégration ne donne pas les plages (avant la 0.19.0).
+  _hcPeriod() {
+    const id = this._ids.hc_plages;
+    if (this._raw(id) === undefined) return null;
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const all = list(this._hass.states[id].attributes?.plages).map(({ debut, fin }) => {
+      const start = minutes(debut);
+      const length = until(start, minutes(fin)) || 1440;
+      const active = until(start, nowMin) < length;
+      const wait = active ? 0 : until(nowMin, start);
+      return { debut, fin, active, wait, left: active ? length - until(start, nowMin) : length };
+    });
+    return all.sort((a, b) => a.wait - b.wait)[0] || null;
+  }
+
   _socLimitOff() { return this._raw(this._ids.soc_limit) === 'off'; }
 
   _estimate(d) {
@@ -385,7 +409,7 @@ class BorneVeCard extends HTMLElement {
     if (d.soc >= target) return { kwh: 0, hours: 0, cost: 0, note: `Objectif de ${target} % atteint.` };
 
     const kwh = (cap * (target - d.soc)) / 100 / eff;
-    // Demande en attente : ni l'heure de départ ni le prix des heures creuses ne sont connus.
+    // Demande en attente : le prix des heures creuses n'est pas encore connu.
     const waiting = d.night && !d.hc && !d.charging;
     const out = { kwh, cost: waiting || d.price === null ? null : kwh * d.price };
 
@@ -400,9 +424,15 @@ class BorneVeCard extends HTMLElement {
       return out;
     }
     out.hours = kwh / kw;
-    if (!waiting) out.end = new Date(Date.now() + out.hours * 3600000);
+    const hc = d.night ? this._hcPeriod() : null;
+    if (!waiting || hc) out.end = new Date(Date.now() + ((waiting ? hc.wait : 0) + out.hours * 60) * 60000);
     const base = d.charging && d.watts > 500 ? 'puissance mesurée' : 'puissance prévue';
-    out.note = `Estimation à ${fmt(kw)} kW (${base})${waiting ? ', départ au début des heures creuses' : ''}.`;
+    out.note = `Estimation à ${fmt(kw)} kW (${base})${
+      waiting ? `, départ ${hc ? `à ${hc.debut}` : 'au début des heures creuses'}` : ''}.`;
+    if (hc && (waiting || (d.hc && hc.active)) && out.hours * 60 > hc.left) {
+      const reached = Math.floor(d.soc + ((hc.left / 60) * kw * eff * 100) / cap);
+      out.note += ` À ${hc.fin}, elle sera à environ ${reached} %.`;
+    }
     return out;
   }
 
@@ -530,7 +560,7 @@ class BorneVeCard extends HTMLElement {
 
     if (c.show_scene) {
       const kw = d.watts === null ? null : d.watts / 1000;
-      text($('#screen'), d.charging && kw > 0 ? `${fmt(kw)} kW` : nightWait ? 'ATTEND HC' : s.screen);
+      text($('#screen'), d.charging && kw > 0 ? `${fmt(kw)} kW` : nightWait ? this._hcPeriod()?.debut || 'ATTEND HC' : s.screen);
       $('#screen').setAttribute('fill', color);
       for (const id of ['#led', '#led-halo', '#port', '#bat-fill']) $(id)?.setAttribute('fill', color);
       $('#led-halo').classList.toggle('pulse', d.charging);
