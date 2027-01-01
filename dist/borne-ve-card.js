@@ -2,7 +2,7 @@
  * Borne VE Card : carte Home Assistant pour la borne RMS VE (intégration ve_router).
  * Aucune dépendance, licence MIT.
  */
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 
 const BUTTONS = {
   arret: { label: 'Arrêt', icon: 'mdi:stop-circle', mode: 'Arrêt', color: '#ef5350' },
@@ -54,8 +54,6 @@ const DEFAULTS = {
   car_color: [61, 111, 184],
   efficiency: 90,
   phases: '1',
-  night_start: '22:00:00',
-  night_end: '06:00:00',
   currency: '€',
   extra_entities: [],
 };
@@ -96,14 +94,12 @@ const num = (v) => {
 };
 const fmt = (n, d = 1) =>
   n === null ? '–' : n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
-const minutes = (t) => {
-  const [h, m] = String(t || '').split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-};
 const fmtDuration = (h) => {
   const m = Math.round(h * 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
 };
+// Réglages des anciennes versions, ignorés par la carte et retirés par l'éditeur.
+const OLD_KEYS = ['night_start', 'night_end', 'price_night'];
 const list = (v) => (Array.isArray(v) ? v : []);
 
 const STYLE = `
@@ -328,16 +324,9 @@ class BorneVeCard extends HTMLElement {
     // 0 % est la valeur donnée par les capteurs quand aucune voiture n'est identifiée.
     const soc = this._num(this._id('soc'));
     const price = this._value(this._config.price);
-    const nightPrice = this._value(this._config.price_night) ?? price;
     const wh = this._num(this._id('energy'));
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
-    const start = minutes(this._config.night_start);
-    const end = minutes(this._config.night_end);
-    const inNight = start > end ? nowMin >= start || nowMin < end : nowMin >= start && nowMin < end;
     return {
-      now, nowMin, start, end, inNight,
-      code, plugged, mode, volts, watts, price, nightPrice,
+      code, plugged, mode, volts, watts, price,
       charging: code === 'C',
       soc: soc > 0 && soc <= 100 ? soc : null,
       kwh: wh === null ? null : wh / 1000,
@@ -396,10 +385,9 @@ class BorneVeCard extends HTMLElement {
     if (d.soc >= target) return { kwh: 0, hours: 0, cost: 0, note: `Objectif de ${target} % atteint.` };
 
     const kwh = (cap * (target - d.soc)) / 100 / eff;
-    const { now, nowMin, start, end, inNight } = d;
-    const waiting = d.night && !d.hc && !inNight && !d.charging;
-    const price = inNight || waiting ? d.nightPrice : d.price;
-    const out = { kwh, cost: price === null ? null : kwh * price };
+    // Demande en attente : ni l'heure de départ ni le prix des heures creuses ne sont connus.
+    const waiting = d.night && !d.hc && !d.charging;
+    const out = { kwh, cost: waiting || d.price === null ? null : kwh * d.price };
 
     let kw = null;
     if (d.charging && d.watts > 500) kw = d.watts / 1000;
@@ -412,18 +400,9 @@ class BorneVeCard extends HTMLElement {
       return out;
     }
     out.hours = kwh / kw;
-    const wait = waiting ? (start - nowMin + 1440) % 1440 : 0;
-    out.end = new Date(now.getTime() + (wait + out.hours * 60) * 60000);
+    if (!waiting) out.end = new Date(Date.now() + out.hours * 3600000);
     const base = d.charging && d.watts > 500 ? 'puissance mesurée' : 'puissance prévue';
-    out.note = `Estimation à ${fmt(kw)} kW (${base})${waiting ? `, départ à ${this._config.night_start.slice(0, 5)}` : ''}.`;
-
-    if (d.night && (waiting || inNight)) {
-      const left = waiting ? (end - start + 1440) % 1440 : (end - nowMin + 1440) % 1440;
-      if (out.hours * 60 > left) {
-        const reached = Math.floor(d.soc + ((left / 60) * kw * eff * 100) / cap);
-        out.note += ` À ${this._config.night_end.slice(0, 5)}, elle sera à environ ${reached} %.`;
-      }
-    }
+    out.note = `Estimation à ${fmt(kw)} kW (${base})${waiting ? ', départ au début des heures creuses' : ''}.`;
     return out;
   }
 
@@ -542,16 +521,16 @@ class BorneVeCard extends HTMLElement {
     const c = this._config;
     const s = STATES[d.code];
     const nightWait = d.code === 'B' && d.night && !d.hc;
-    const stateText = nightWait ? 'Charge de nuit demandée' : s.text;
+    const stateText = nightWait ? 'Charge HC demandée' : s.text;
     const color = nightWait ? BUTTONS.nuit.color : s.color;
 
     $('ha-card').style.setProperty('--etat', color);
     text($('.status-text'), stateText);
-    text($('.hint-empty'), d.code !== 'A' ? s.text : d.night ? 'Branchez la voiture pour charger cette nuit' : 'Aucune voiture branchée');
+    text($('.hint-empty'), d.code !== 'A' ? s.text : d.night ? 'Branchez la voiture pour charger en heures creuses' : 'Aucune voiture branchée');
 
     if (c.show_scene) {
       const kw = d.watts === null ? null : d.watts / 1000;
-      text($('#screen'), d.charging && kw > 0 ? `${fmt(kw)} kW` : nightWait ? c.night_start.slice(0, 5) : s.screen);
+      text($('#screen'), d.charging && kw > 0 ? `${fmt(kw)} kW` : nightWait ? 'ATTEND HC' : s.screen);
       $('#screen').setAttribute('fill', color);
       for (const id of ['#led', '#led-halo', '#port', '#bat-fill']) $(id)?.setAttribute('fill', color);
       $('#led-halo').classList.toggle('pulse', d.charging);
@@ -580,12 +559,11 @@ class BorneVeCard extends HTMLElement {
       el.disabled = this._raw(id) === undefined;
     });
 
-    const sessionPrice = d.inNight ? d.nightPrice : d.price;
     const values = {
       energie: d.kwh === null ? '–' : `${fmt(d.kwh)} kWh`,
       batterie: d.soc === null ? '–' : `${fmt(d.soc, 0)} %`,
       duree: this._sessionTime(),
-      cout: d.kwh === null || sessionPrice === null ? '–' : `${fmt(d.kwh * sessionPrice, 2)} ${c.currency}`,
+      cout: d.kwh === null || d.price === null ? '–' : `${fmt(d.kwh * d.price, 2)} ${c.currency}`,
       puissance: d.watts === null ? '–' : `${fmt(d.watts / 1000)} kW`,
       courant: d.amps === null ? '–' : `${fmt(d.amps)} A`,
       mode: d.mode || '–',
@@ -738,9 +716,6 @@ const SCHEMA = [
     { name: 'capacity', selector: { text: {} } },
     { name: 'efficiency', selector: { number: { min: 50, max: 100, step: 1, mode: 'box', unit_of_measurement: '%' } } },
     { name: 'price', selector: { text: {} } },
-    { name: 'price_night', selector: { text: {} } },
-    { name: 'night_start', selector: { time: {} } },
-    { name: 'night_end', selector: { time: {} } },
     { name: 'currency', selector: { text: {} } },
     { name: 'phases', selector: { select: { mode: 'dropdown', options: [{ value: '1', label: 'Monophasé' }, { value: '3', label: 'Triphasé' }] } } },
   ] },
@@ -768,10 +743,7 @@ const LABELS = {
   estimates: 'Calcul de la recharge',
   capacity: 'Capacité batterie (kWh ou entité)',
   efficiency: 'Rendement de charge',
-  price: 'Prix du kWh (nombre ou entité)',
-  price_night: 'Prix de nuit (nombre ou entité)',
-  night_start: 'Début de nuit',
-  night_end: 'Fin de nuit',
+  price: 'Prix actuel du kWh (nombre ou entité)',
   currency: 'Monnaie',
   phases: 'Installation',
   soc_entity: 'Niveau de batterie de la voiture',
@@ -806,6 +778,7 @@ class BorneVeCardEditor extends HTMLElement {
       this._form.addEventListener('value-changed', (ev) => {
         ev.stopPropagation();
         const config = { ...ev.detail.value };
+        for (const k of OLD_KEYS) delete config[k];
         for (const k of Object.keys(config)) if (config[k] === undefined || config[k] === '') delete config[k];
         // Un titre vidé reste vide au lieu de reprendre le titre par défaut.
         if (ev.detail.value.title === '') config.title = '';

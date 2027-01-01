@@ -28,8 +28,7 @@ La borne est détectée toute seule et tout se règle dans l'éditeur. Exemple e
 type: custom:borne-ve-card
 night_entity: input_boolean.charge_de_nuit   # facultatif
 capacity: 50                                 # kWh, ou une entité
-price: sensor.prix_actuel                    # nombre ou entité
-price_night: 0.15                            # nombre ou entité
+price: sensor.prix_actuel                    # prix en cours : nombre ou entité
 ```
 
 | Option | Rôle | Défaut |
@@ -41,11 +40,13 @@ price_night: 0.15                            # nombre ou entité
 | `control_unit` | `A` ou `kW` | `A` |
 | `estimates` | `energie`, `duree`, `fin`, `cout` | tous |
 | `efficiency` | rendement de charge en % | `90` |
-| `night_start`, `night_end` | plage de nuit | 22 h, 6 h |
 | `soc_entity` | niveau de batterie de la voiture | celle de l'intégration |
 | `power_entity` | puissance mesurée | estimation de la borne |
 
 - Le bouton Nuit n'apparaît que si `night_entity` est renseigné. La carte change seulement cette entité : c'est une automatisation qui doit lancer la charge.
+- Les heures creuses viennent de la borne (action HC/HP) : rien à régler dans la carte. Pour un coût juste, `price` doit être un capteur qui suit le tarif en cours.
+- Quand une charge HC est demandée mais pas commencée, l'heure de fin et le coût ne sont pas affichés.
+- Depuis la 0.3.0, `price_night`, `night_start` et `night_end` ne servent plus. Une configuration qui les contient encore fonctionne.
 - Sans `capacity`, le calcul de recharge n'est pas possible.
 - La durée est une estimation. Elle n'est pas donnée quand seul le soleil règle la charge.
 
